@@ -51,30 +51,38 @@
   #bcrouch { right: calc(108px + env(safe-area-inset-right)); bottom: 18px; }
   #brun { right: calc(30px + env(safe-area-inset-right)); bottom: 116px; }
   #bpause { right: calc(16px + env(safe-area-inset-right)); top: 14px; width: 46px !important; height: 46px !important; font-size: 16px !important; }
-  /* side panel (demo) */
-  #panel { position: fixed; left: 12px; top: 12px; z-index: 20; width: 236px; background: rgba(255, 255, 255, 0.93);
-           border-radius: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); font-size: 13px; color: #26282c;
-           cursor: default; max-height: calc(100% - 24px); overflow: auto; }
-  #ptoggle { display: block; width: 100%; border: 0; background: none; text-align: left; padding: 10px 14px;
-             font: 600 14px "Segoe UI", system-ui, Arial, sans-serif; color: #26282c; cursor: pointer; }
-  #ptoggle .now { display: none; font-weight: 400; color: #666; font-size: 12px; margin-left: 6px; }
-  #panel.shut #pbody { display: none; }
-  #panel.shut { width: auto; }
-  #panel.shut #ptoggle .now { display: inline; }
-  #pbody { padding: 0 14px 12px; }
-  #pbody h3 { margin: 10px 0 5px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #888; font-weight: 600; }
-  #pbody label { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: pointer; }
-  #pbody label b { display: inline-block; width: 14px; color: #d67828; }
-  #pbody input { accent-color: #d67828; margin: 0; }
-  #pbody label.off { color: #aaa; cursor: not-allowed; }
-  #pbody .soon { font-size: 11px; color: #aaa; margin-left: auto; }
-  #pbody .row { display: flex; gap: 14px; }
-  #pbody .keys { margin-top: 8px; font-size: 11px; color: #888; }
-  body.touch #pbody .keys { display: none; }
+  /* compact pause card with the build options (demo) */
+  #card, body.touch #card { max-width: 440px; width: calc(100% - 40px); box-sizing: border-box; padding: 18px 24px 14px;
+          max-height: calc(100% - 24px); overflow: auto; }
+  #card h1 { font-size: 19px; margin: 0 0 2px; }
+  #card .sub { font-size: 13px; color: #555; }
+  #card .go { margin: 12px 0 12px; padding: 8px 20px; font-size: 14px; }
+  #opts { cursor: default; text-align: left; border-top: 1px solid #e6e6e6; padding-top: 10px; }
+  #opts .sec { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: #8a8a8a; font-weight: 600; margin: 0 0 5px; }
+  #opts button { font: 600 12.5px "Segoe UI", system-ui, Arial, sans-serif; border: 1px solid #d8d8d8; background: #fff; color: #444;
+                 cursor: pointer; padding: 5px 0; }
+  #opts button:hover { border-color: #d67828; }
+  #opts button.on { background: #d67828; border-color: #d67828; color: #fff; }
+  #stages { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  #stages button { border-radius: 7px; font-size: 13px; }
+  #stname { font-size: 13px; color: #26282c; margin: 5px 0 10px; min-height: 17px; }
+  #opts .two { display: flex; gap: 18px; flex-wrap: wrap; }
+  #opts .chips { display: flex; gap: 5px; }
+  #opts .chips button { border-radius: 999px; padding: 4px 11px; }
+  #opts button.dis, #opts button:disabled { color: #b5b5b5; border-style: dashed; cursor: not-allowed; background: #fafafa; }
+  #scen { display: flex; }
+  #scen button { padding: 4px 11px; }
+  #scen button:first-child { border-radius: 999px 0 0 999px; }
+  #scen button:last-child { border-radius: 0 999px 999px 0; border-left: 0; }
+  #card .keys { margin-top: 10px; font-size: 11.5px; color: #777; line-height: 1.5; }
+  body.touch #card .keys { display: none; }
+  body.touch .touchhelp { font-size: 12px; margin-top: 8px; }
+  #sensrow { margin-top: 8px; font-size: 12px; }
+  #sensrow input { width: 130px; }
+  #hint { font-size: 11.5px; padding: 4px 9px; }
   #updating { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 21; background: rgba(30, 32, 36, 0.75);
               color: #fff; padding: 5px 12px; border-radius: 8px; font-size: 12px; display: none; }
   body.updating #updating { display: block; }
-  body.walking:not(.touch) #panel { opacity: 0.85; pointer-events: none; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
@@ -82,41 +90,24 @@
 </head>
 <body>
 <div id="view"></div>
-<div id="panel">
-  <button id="ptoggle">☰ Build stages <span class="now" id="nowstage"></span></button>
-  <div id="pbody">
-    <h3>Build stage</h3>
-    <label><input type="radio" name="stage" value="1"><b>1</b>Foundation and flooring</label>
-    <label><input type="radio" name="stage" value="2"><b>2</b>Structure and frame</label>
-    <label><input type="radio" name="stage" value="3"><b>3</b>Cladding, windows and roof</label>
-    <label><input type="radio" name="stage" value="4"><b>4</b>Behind the walls</label>
-    <label><input type="radio" name="stage" value="5"><b>5</b>Finishes</label>
-    <label><input type="radio" name="stage" value="6" checked><b>6</b>Joinery and fixtures</label>
-    <h3>Show</h3>
-    <label><input type="checkbox" id="tFurn" checked>Furniture</label>
-    <label><input type="checkbox" id="tRoof" checked>Roof</label>
-    <label class="off"><input type="checkbox" disabled>Labels<span class="soon">coming soon</span></label>
-    <h3>Scenery</h3>
-    <div class="row"><label><input type="radio" name="scen" value="paddock" checked>Paddock</label>
-    <label><input type="radio" name="scen" value="plain">Plain</label></div>
-    <div class="keys">While walking: keys 1–6 change the stage. Esc to use this panel.</div>
-  </div>
-</div>
 <div id="updating">Updating…</div>
 <div id="start"><div id="card">
   <h1>Clare cabin</h1>
-  <div>Walk through the build, stage by stage</div>
+  <div class="sub">Walk through the build, stage by stage</div>
   <div class="go"><span class="first">Click to walk in</span><span class="again">Click to carry on</span></div>
-  <table>
-    <tr><td>W A S D</td><td>walk (or the arrow keys)</td></tr>
-    <tr><td>Mouse</td><td>look around</td></tr>
-    <tr><td>Shift</td><td>walk faster</td></tr>
-    <tr><td>C</td><td>crouch (hold)</td></tr>
-    <tr><td>Space</td><td>jump</td></tr>
-    <tr><td>R</td><td>back to the start</td></tr>
-    <tr><td>Esc</td><td>pause and release the mouse</td></tr>
-  </table>
-  <div class="touchhelp">Left thumb: walk (drag anywhere on the left)<br>Right thumb: drag to look<br>Buttons: jump, crouch, run, pause</div>
+  <div id="opts">
+    <div class="sec">Build stage</div>
+    <div id="stages"><button data-s="1" title="Foundation and flooring">1</button><button data-s="2" title="Structure and frame">2</button><button data-s="3" title="Cladding, windows and roof">3</button><button data-s="4" title="Behind the walls">4</button><button data-s="5" title="Finishes">5</button><button data-s="6" title="Joinery and fixtures">6</button></div>
+    <div id="stname"></div>
+    <div class="two">
+      <div><div class="sec">Show</div>
+        <div class="chips"><button id="tFurn">Furniture</button><button id="tRoof">Roof</button><button class="dis" disabled title="Coming soon">Labels</button></div></div>
+      <div><div class="sec">Scenery</div>
+        <div id="scen"><button data-v="paddock">Paddock</button><button data-v="plain">Plain</button></div></div>
+    </div>
+  </div>
+  <div class="keys">W A S D walk · mouse look · Shift faster · C crouch · Space jump · R restart<br>1–6 change stage · Esc menu</div>
+  <div class="touchhelp">Left thumb walk · right thumb look · buttons to jump, crouch, run and pause</div>
   <div id="sensrow"><span id="senslab">Mouse speed</span> <input id="sens" type="range" min="0.25" max="3" step="0.05" value="1"> <span id="sensv">1×</span></div>
   <div id="load"></div>
 </div></div>
