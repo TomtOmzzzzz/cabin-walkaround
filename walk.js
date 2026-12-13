@@ -69,6 +69,8 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.Shado
 ground.rotation.x = -Math.PI / 2; ground.position.set(7.8, GROUND, -4.3); ground.receiveShadow = true;
 scene.add(ground);
 let BOUND_RECT = null; const extraColliders = [];
+const PLAIN = { bg: scene.background, hc: hemi.color.clone(), hg: hemi.groundColor.clone() };
+const _preScenery = new Set(scene.children);
 // ------------------------------------------------------------------ scenery (scenery build)
 // Everything here is made in code (no downloaded models): sky with clouds, grass paddock with rolling hills beyond,
 // gum trees, tussocks, granite boulders, a gravel path to the deck steps, vine rows on a far hill, and a post-and-wire
@@ -434,6 +436,10 @@ let BOUND_RECT = null; const extraColliders = [];
   }
 }
 
+const sceneryObjs = scene.children.filter(o => !_preScenery.has(o));
+const PADDOCK = { bg: scene.background, fog: scene.fog, hc: hemi.color.clone(), hg: hemi.groundColor.clone() };
+let SCENERY_ON = true;
+
 
 // ------------------------------------------------------------------ materials (rebuilt from the Blender values)
 const lin = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
@@ -579,15 +585,87 @@ for (const n of ['door_d01_slide_frame', 'door_d01_slide_glass'].map(keyOf)) {
 }
 gltf.scene.updateMatrixWorld(true);
 
+// ------------------------------------------------------------------ build stages (demo)
+const ORIGS = {}; for (const k in (meta.names || {})) ORIGS[meta.names[k]] = k;
+const STAGE_NAMES = ['', 'Foundation and flooring', 'Structure and frame', 'Cladding, windows and roof', 'Behind the walls',
+  'Finishes', 'Joinery and fixtures'];
+const FURN_RE = /^(bed_|bedside_[lr](_legs|_top)?$|couch_|lounger|deck_side_table|display_bench|wine_bottle|tv)/;
+function stageOf(nm, p) {
+  if (/^(site_pad|footing|floorsheet)/.test(nm)) return 1;
+  if (/^frame_/.test(nm)) return p.appear < 140 ? 1 : 2;           // bearers and joists (cabin and deck) go in first
+  if (/^backwall_frame/.test(nm)) return 2;
+  if (/^(osb_|wrap_|clad_|window_|door_d01|bathbox_|ridge_cap)/.test(nm)) return 3;
+  if (/^wool_/.test(nm)) return 4;
+  if (/^(lining_|plining|nookhead|ceiling_|tile|btile|plank|deckboard|deckstep_|deck_screen)/.test(nm)) return 5;
+  if (FURN_RE.test(nm)) return 6;
+  if (/^(k_|vanity_|wc_|bath_|shower_|robe_|door_bathroom|door_wc|bedside_[lr]_sconce|switchboard)/.test(nm)) return 6;
+  console.warn('no stage for', nm); return 6;
+}
+// what Roof off takes away: roof sheets, sarking, wrap, ridge, the bathroom pod roof, ceilings, and the roof frame
+// (main-frame members that sit wholly above 2.45 m: beams, roof frames, purlins; wall frames stay)
+function isRoof(nm, p, minZ) {
+  if (/^(clad_roof|osb_roof|wrap_roof|ridge_cap|bathbox_roof|bathbox_fascia|ceiling_)/.test(nm)) return true;
+  return /^frame_/.test(nm) && p.appear >= 140 && p.appear < 196 && minZ > 2.45;
+}
+const _bb = new THREE.Box3();
+for (const p of parts) {
+  const nm = ORIGS[p.node.name] || p.node.name;
+  p.baseVis = p.node.visible;
+  p.stage = stageOf(nm, p);
+  p.furn = FURN_RE.test(nm);
+  _bb.setFromObject(p.node);
+  p.roof = isRoof(nm, p, _bb.min.y);
+}
+// builder's walkway and ramp (stages 1-4): boards over the deck frame to the door, then a ramp down to the ground
+const ramp = new THREE.Group(), rampTris = [];
+{
+  const ply = new THREE.MeshStandardMaterial({ color: 0xc9a77a, roughness: 0.85 });
+  const post = new THREE.MeshStandardMaterial({ color: 0x8a6d4b, roughness: 0.9 });
+  const Y0 = 2.75, Y1 = 3.65, TOP = 0.625, X0 = 11.12, X1 = 13.78, X2 = 16.9, G = GROUND;
+  const board = (a, b, za, zb) => {                    // a slab from x=a (top za) to x=b (top zb), Blender coords
+    const L = Math.hypot(b - a, zb - za), m = new THREE.Mesh(new THREE.BoxGeometry(L, 0.04, Y1 - Y0), ply);
+    m.position.copy(toY((a + b) / 2, (Y0 + Y1) / 2, (za + zb) / 2 - 0.02));
+    m.rotation.z = Math.atan2(zb - za, b - a); m.castShadow = m.receiveShadow = true; ramp.add(m);
+    // walking surface for collision: the top face as two triangles
+    const A = toY(a, Y0, za), B = toY(b, Y0, zb), C = toY(b, Y1, zb), D = toY(a, Y1, za);
+    rampTris.push(new THREE.Triangle(A, B, C), new THREE.Triangle(A, C, D));
+  };
+  board(X0, X1, TOP, TOP); board(X1, X2, TOP, G + 0.01);
+  for (const [x, z] of [[X1, TOP], [X1 + 1.05, TOP - 0.31], [X1 + 2.1, TOP - 0.62]])
+    for (const y of [Y0 + 0.06, Y1 - 0.06]) {
+      const h = z - 0.04 - G, m = new THREE.Mesh(new THREE.BoxGeometry(0.07, h, 0.07), post);
+      m.position.copy(toY(x, y, G + h / 2)); m.castShadow = true; ramp.add(m);
+    }
+  scene.add(ramp);
+}
+let STAGE = 6, FURN_ON = true, ROOF_ON = true;
+function applyStage(skipWorld) {
+  for (const p of parts)
+    p.node.visible = p.baseVis && p.stage <= STAGE && (!p.furn || FURN_ON) && !(p.roof && !ROOF_ON);
+  ramp.visible = STAGE <= 4;
+  for (const o of sceneryObjs) o.visible = SCENERY_ON;
+  scene.background = SCENERY_ON ? PADDOCK.bg : PLAIN.bg; scene.fog = SCENERY_ON ? PADDOCK.fog : null;
+  hemi.color.copy(SCENERY_ON ? PADDOCK.hc : PLAIN.hc); hemi.groundColor.copy(SCENERY_ON ? PADDOCK.hg : PLAIN.hg);
+  ground.visible = !SCENERY_ON;
+  gltf.scene.updateMatrixWorld(true);
+  if (!skipWorld) {
+    buildWorld();
+    // if a wall or a piece of furniture now stands where you are, step clear of it
+    for (let i = 0; i < 6; i++) { const h = world.capsuleIntersect(player); if (!h) break; player.translate(h.normal.multiplyScalar(h.depth + 0.01)); }
+  }
+  window.dispatchEvent(new CustomEvent('stagechange'));
+}
+
 // ------------------------------------------------------------------ collision: every visible surface of the cabin
 T.placed = performance.now();
 say('Preparing the walls…');
 await new Promise(r => setTimeout(r, 0));
-const world = new Octree(), stairs = new Octree();
+let world = null, stairs = null;
 // shallow tree: the default depth (16) splits every big wall face into thousands of cells and takes ~30 s to build
-world.maxLevel = +(q.get('lvl') || 5); world.trianglesPerLeaf = +(q.get('tpl') || 24);
 const TOPY = 0.6 + EYE + 1.0;                           // floor (0.6) + eye + a jump + margin, three y
-{
+function buildWorld() {
+  world = new Octree(); stairs = new Octree();
+  world.maxLevel = +(q.get('lvl') || 5); world.trianglesPerLeaf = +(q.get('tpl') || 24);
   const shown = (o) => { for (let a = o; a; a = a.parent) if (!a.visible) return false; return true; };
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]; let n = 0;
   gltf.scene.traverse(o => {
@@ -601,7 +679,8 @@ const TOPY = 0.6 + EYE + 1.0;                           // floor (0.6) + eye + a
       if (t.getArea() > 1e-8 && Math.min(v[0].y, v[1].y, v[2].y) < TOPY) { world.addTriangle(t); n++; }
     }
   });
-  for (const t of extraColliders) { world.addTriangle(t); n++; }
+  if (SCENERY_ON) for (const t of extraColliders) { world.addTriangle(t); n++; }
+  if (ramp.visible) for (const t of rampTris) { world.addTriangle(t); n++; }
   T.tris = n; T.trisAdded = performance.now();
   world.build();
   // surfaces a walker steps up onto (stairs, the site pad, deck boards); furniture is never climbed
@@ -619,9 +698,11 @@ const TOPY = 0.6 + EYE + 1.0;                           // floor (0.6) + eye + a
       }
     });
   }
+  if (ramp.visible) for (const t of rampTris) stairs.addTriangle(t);
   stairs.build();
   T.built = performance.now();
 }
+applyStage(true); buildWorld();
 
 // ------------------------------------------------------------------ room lights; eased in when you step inside
 const roomLights = [];
@@ -636,7 +717,7 @@ function lightFor(dt, x, y) {
   inside += (want - inside) * Math.min(1, dt * 3);
   scene.environmentIntensity = 0.55 - 0.13 * inside;
   hemi.intensity = 0.55 - 0.27 * inside;
-  for (const l of roomLights) l.intensity = l.userData.full * (0.35 + 0.65 * inside);
+  for (const l of roomLights) l.intensity = (STAGE >= 6 ? 1 : 0) * l.userData.full * (0.35 + 0.65 * inside);
 }
 
 // ------------------------------------------------------------------ camera, post
@@ -794,6 +875,35 @@ addEventListener('keydown', e => {
 });
 addEventListener('keydown', e => { if (e.code === 'Escape' && dragMode) document.body.classList.remove('walking'); });
 
+
+// ------------------------------------------------------------------ side panel (demo)
+{
+  const panel = document.getElementById('panel');
+  for (const ev of ['click', 'pointerdown', 'mousedown', 'touchstart']) panel.addEventListener(ev, e => e.stopPropagation());
+  document.getElementById('ptoggle').addEventListener('click', () => panel.classList.toggle('shut'));
+  if (TOUCH) panel.classList.add('shut');
+  let busy = 0;
+  const run = () => { document.body.classList.add('updating'); clearTimeout(busy);
+    setTimeout(() => { applyStage(); busy = setTimeout(() => document.body.classList.remove('updating'), 150); }, 30); };
+  for (const r of panel.querySelectorAll('input[name=stage]')) r.addEventListener('change', () => { STAGE = +r.value; run(); });
+  document.getElementById('tFurn').addEventListener('change', e => { FURN_ON = e.target.checked; run(); });
+  document.getElementById('tRoof').addEventListener('change', e => { ROOF_ON = e.target.checked; run(); });
+  for (const r of panel.querySelectorAll('input[name=scen]')) r.addEventListener('change', () => { SCENERY_ON = r.value === 'paddock'; run(); });
+  // keys 1-6 pick the stage while walking (the mouse is captured then, so the panel cannot be clicked)
+  addEventListener('keydown', e => {
+    const m = /^Digit([1-6])$/.exec(e.code); if (!m || e.repeat) return;
+    STAGE = +m[1]; run();
+  });
+  const show = () => { document.getElementById('nowstage').textContent = STAGE + ' ' + STAGE_NAMES[STAGE];
+    panel.querySelector(`input[name=stage][value="${STAGE}"]`).checked = true;
+    document.getElementById('tFurn').checked = FURN_ON; document.getElementById('tRoof').checked = ROOF_ON;
+    panel.querySelector(`input[name=scen][value="${SCENERY_ON ? 'paddock' : 'plain'}"]`).checked = true; };
+  addEventListener('stagechange', show); show();
+  window.walkStage = (st, opt = {}) => { STAGE = st; if ('furn' in opt) FURN_ON = opt.furn; if ('roof' in opt) ROOF_ON = opt.roof;
+    if ('scenery' in opt) SCENERY_ON = opt.scenery; applyStage();
+    return { STAGE, FURN_ON, ROOF_ON, SCENERY_ON, visible: parts.filter(p => p.node.visible).length, tris: T.tris }; };
+}
+
 const fwd = new THREE.Vector3(), side = new THREE.Vector3();
 const STEP = 0.32, DOWN = new THREE.Vector3(0, -1, 0);   // highest step a walker climbs without thinking (m)
 function collide() {
@@ -864,7 +974,7 @@ const ORIG = {}; for (const k in (meta.names || {})) ORIG[meta.names[k]] = k;
 window.walkFind = (prefix) => parts.filter(p => (ORIG[p.node.name] || p.node.name).startsWith(prefix) && p.node.visible).map(p => {
   const b = new THREE.Box3().setFromObject(p.node);
   return [ORIG[p.node.name] || p.node.name, ...[b.min.x, -b.max.z, b.min.y, b.max.x, -b.min.z, b.max.y].map(v => +v.toFixed(2))]; });
-window.walkDebug = { world, player, THREE, cam };
+window.walkDebug = { world, player, THREE, cam }; window.walkParts = parts; window.walkMeta = meta;
 window.walkTouch = () => ({ TOUCH, LITE, stick: { ...stick }, touchRun, touchCrouch });
 window.walkTo = (x, y, yaw = 0, pitch = 0) => { placeAt(x, y, yaw, pitch); return window.walkInfo(); };
 window.walkKeys = (k, secs) => { for (const c of k.split(',')) keys[c] = true; return new Promise(r => setTimeout(() => { for (const c of k.split(',')) keys[c] = false; r(window.walkInfo()); }, secs * 1000)); };
