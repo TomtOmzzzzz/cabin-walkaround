@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Clare cabin: walk around</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #d9d9db; overflow: hidden; font-family: "Segoe UI", system-ui, Arial, sans-serif; }
+  #view { position: fixed; inset: 0; }
+  canvas { display: block; touch-action: none; }
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
+           background: rgba(30, 32, 36, 0.35); }
+  #card { background: rgba(255, 255, 255, 0.94); border-radius: 14px; padding: 26px 34px; text-align: center;
+          box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); color: #26282c; max-width: 360px; }
+  #card h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; }
+  #card .go { display: inline-block; margin: 14px 0 16px; padding: 10px 22px; border-radius: 999px;
+              background: #d67828; color: #fff; font-weight: 600; font-size: 15px; }
+  #card table { margin: 0 auto; border-collapse: collapse; font-size: 13px; text-align: left; }
+  #card td { padding: 3px 8px; }
+  #card td:first-child { font-weight: 600; white-space: nowrap; }
+  #load { margin-top: 10px; font-size: 12px; color: #777; }
+  body:not(.ready) .go { opacity: 0.45; }
+  #hint { position: fixed; left: 14px; bottom: 12px; font-size: 12px; color: rgba(30, 32, 36, 0.75);
+          background: rgba(255, 255, 255, 0.6); padding: 5px 10px; border-radius: 8px; display: none; }
+  #dot { position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%;
+         background: rgba(255, 255, 255, 0.8); box-shadow: 0 0 2px rgba(0, 0, 0, 0.6); display: none; }
+  body.walking #start { display: none; }
+  body.walking #hint, body.walking #dot { display: block; }
+  #sensrow { margin-top: 12px; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 8px;
+             cursor: default; }
+  #sensrow input { width: 150px; accent-color: #d67828; }
+  #sensv { min-width: 36px; text-align: left; color: #555; }
+  body.started .go .first, body:not(.started) .go .again { display: none; }
+  /* touch mode (phones, tablets) */
+  .touchhelp, #stick, #tbtns { display: none; }
+  body.touch #card table, body.touch #hint, body.touch #dot { display: none !important; }
+  body.touch .touchhelp { display: block; font-size: 13px; line-height: 1.5; color: #444; }
+  body.touch #card { padding: 18px 22px; max-width: 320px; }
+  body.touch, body.touch * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  body.touch.walking #tbtns { display: block; }
+  #stick { position: fixed; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%;
+           background: rgba(255, 255, 255, 0.18); border: 2px solid rgba(255, 255, 255, 0.55); pointer-events: none; }
+  #stick.on { display: block; }
+  #knob { position: absolute; left: 30px; top: 30px; width: 50px; height: 50px; border-radius: 50%;
+          background: rgba(255, 255, 255, 0.75); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); }
+  #tbtns button { position: fixed; width: 62px; height: 62px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.7);
+                  background: rgba(30, 32, 36, 0.35); color: #fff; font: 600 12px "Segoe UI", system-ui, Arial, sans-serif;
+                  touch-action: none; padding: 0; }
+  #tbtns button.on { background: rgba(214, 120, 40, 0.85); }
+  #bjump { right: calc(22px + env(safe-area-inset-right)); bottom: 28px; width: 74px !important; height: 74px !important; }
+  #bcrouch { right: calc(108px + env(safe-area-inset-right)); bottom: 18px; }
+  #brun { right: calc(30px + env(safe-area-inset-right)); bottom: 116px; }
+  #bpause { right: calc(16px + env(safe-area-inset-right)); top: 14px; width: 46px !important; height: 46px !important; font-size: 16px !important; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="start"><div id="card">
+  <h1>Clare cabin</h1>
+  <div>Walk around the finished cabin, out in the paddock</div>
+  <div class="go"><span class="first">Click to walk in</span><span class="again">Click to carry on</span></div>
+  <table>
+    <tr><td>W A S D</td><td>walk (or the arrow keys)</td></tr>
+    <tr><td>Mouse</td><td>look around</td></tr>
+    <tr><td>Shift</td><td>walk faster</td></tr>
+    <tr><td>C</td><td>crouch (hold)</td></tr>
+    <tr><td>Space</td><td>jump</td></tr>
+    <tr><td>R</td><td>back to the start</td></tr>
+    <tr><td>Esc</td><td>pause and release the mouse</td></tr>
+  </table>
+  <div class="touchhelp">Left thumb: walk (drag anywhere on the left)<br>Right thumb: drag to look<br>Buttons: jump, crouch, run, pause</div>
+  <div id="sensrow"><span id="senslab">Mouse speed</span> <input id="sens" type="range" min="0.25" max="3" step="0.05" value="1"> <span id="sensv">1×</span></div>
+  <div id="load"></div>
+</div></div>
+<div id="hint">W A S D walk · mouse look · Shift faster · C crouch · Space jump · R restart · Esc pause</div>
+<div id="dot"></div>
+<div id="stick"><div id="knob"></div></div>
+<div id="tbtns"><button id="bjump">Jump</button><button id="bcrouch">Crouch</button><button id="brun">Run</button><button id="bpause" aria-label="Pause">❚❚</button></div>
+<script type="module" src="./walk.js"></script>
+</body>
+</html>
