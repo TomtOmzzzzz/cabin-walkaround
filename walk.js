@@ -876,32 +876,28 @@ addEventListener('keydown', e => {
 addEventListener('keydown', e => { if (e.code === 'Escape' && dragMode) document.body.classList.remove('walking'); });
 
 
-// ------------------------------------------------------------------ build options on the pause card (demo)
+// ------------------------------------------------------------------ side panel (demo)
 {
-  const opts = document.getElementById('opts'), hintEl = document.getElementById('hint');
-  // clicks on the options must not start walking (the rest of the card does)
-  for (const ev of ['click', 'pointerdown', 'mousedown', 'touchstart']) opts.addEventListener(ev, e => e.stopPropagation());
+  const panel = document.getElementById('panel');
+  for (const ev of ['click', 'pointerdown', 'mousedown', 'touchstart']) panel.addEventListener(ev, e => e.stopPropagation());
+  document.getElementById('ptoggle').addEventListener('click', () => panel.classList.toggle('shut'));
+  if (TOUCH) panel.classList.add('shut');
   let busy = 0;
   const run = () => { document.body.classList.add('updating'); clearTimeout(busy);
     setTimeout(() => { applyStage(); busy = setTimeout(() => document.body.classList.remove('updating'), 150); }, 30); };
-  const press = (el, fn) => el.addEventListener('click', e => { fn(); e.currentTarget.blur(); });
-  for (const b of opts.querySelectorAll('#stages button')) press(b, () => { STAGE = +b.dataset.s; run(); });
-  press(document.getElementById('tFurn'), () => { FURN_ON = !FURN_ON; run(); });
-  press(document.getElementById('tRoof'), () => { ROOF_ON = !ROOF_ON; run(); });
-  for (const b of opts.querySelectorAll('#scen button')) press(b, () => { SCENERY_ON = b.dataset.v === 'paddock'; run(); });
-  // keys 1-6 change the stage while walking
+  for (const r of panel.querySelectorAll('input[name=stage]')) r.addEventListener('change', () => { STAGE = +r.value; run(); });
+  document.getElementById('tFurn').addEventListener('change', e => { FURN_ON = e.target.checked; run(); });
+  document.getElementById('tRoof').addEventListener('change', e => { ROOF_ON = e.target.checked; run(); });
+  for (const r of panel.querySelectorAll('input[name=scen]')) r.addEventListener('change', () => { SCENERY_ON = r.value === 'paddock'; run(); });
+  // keys 1-6 pick the stage while walking (the mouse is captured then, so the panel cannot be clicked)
   addEventListener('keydown', e => {
     const m = /^Digit([1-6])$/.exec(e.code); if (!m || e.repeat) return;
     STAGE = +m[1]; run();
   });
-  const show = () => {
-    for (const b of opts.querySelectorAll('#stages button')) b.classList.toggle('on', +b.dataset.s === STAGE);
-    document.getElementById('stname').textContent = STAGE_NAMES[STAGE];
-    document.getElementById('tFurn').classList.toggle('on', FURN_ON);
-    document.getElementById('tRoof').classList.toggle('on', ROOF_ON);
-    for (const b of opts.querySelectorAll('#scen button')) b.classList.toggle('on', (b.dataset.v === 'paddock') === SCENERY_ON);
-    hintEl.textContent = `Stage ${STAGE} · ${STAGE_NAMES[STAGE]}   ·   1–6 change stage   ·   Esc menu`;
-  };
+  const show = () => { document.getElementById('nowstage').textContent = STAGE + ' ' + STAGE_NAMES[STAGE];
+    panel.querySelector(`input[name=stage][value="${STAGE}"]`).checked = true;
+    document.getElementById('tFurn').checked = FURN_ON; document.getElementById('tRoof').checked = ROOF_ON;
+    panel.querySelector(`input[name=scen][value="${SCENERY_ON ? 'paddock' : 'plain'}"]`).checked = true; };
   addEventListener('stagechange', show); show();
   window.walkStage = (st, opt = {}) => { STAGE = st; if ('furn' in opt) FURN_ON = opt.furn; if ('roof' in opt) ROOF_ON = opt.roof;
     if ('scenery' in opt) SCENERY_ON = opt.scenery; applyStage();
