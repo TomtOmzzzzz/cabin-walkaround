@@ -587,13 +587,15 @@ gltf.scene.updateMatrixWorld(true);
 
 // ------------------------------------------------------------------ build stages (demo)
 const ORIGS = {}; for (const k in (meta.names || {})) ORIGS[meta.names[k]] = k;
-const STAGE_NAMES = ['', 'Foundation and flooring', 'Structure and frame', 'Cladding, windows and roof', 'Behind the walls',
+const STAGE_NAMES = ['', 'Foundation and flooring', 'Structure and frame', 'Walls, roof and windows', 'Cladding and insulation',
   'Finishes', 'Joinery and fixtures'];
 const FURN_RE = /^(bed_|bedside_[lr](_legs|_top)?$|couch_|lounger|deck_side_table|display_bench|wine_bottle|tv)/;
 function stageOf(nm, p) {
   if (/^(site_pad|footing|floorsheet)/.test(nm)) return 1;
   if (/^frame_/.test(nm)) return p.appear < 140 ? 1 : 2;           // bearers and joists (cabin and deck) go in first
   if (/^backwall_frame/.test(nm)) return 2;
+  // outside wall cladding (and the wrap under it) goes on with the insulation; the roof sheets stay with the walls and windows
+  if (/^(clad_|wrap_)/.test(nm) && !/^(clad_roof|wrap_roof)/.test(nm)) return 4;
   if (/^(osb_|wrap_|clad_|window_|door_d01|bathbox_|ridge_cap)/.test(nm)) return 3;
   if (/^wool_/.test(nm)) return 4;
   if (/^(lining_|plining|nookhead|ceiling_|tile|btile|plank|deckboard|deckstep_|deck_screen)/.test(nm)) return 5;
@@ -615,6 +617,108 @@ for (const p of parts) {
   p.furn = FURN_RE.test(nm);
   _bb.setFromObject(p.node);
   p.roof = isRoof(nm, p, _bb.min.y);
+  // diagonal wall braces sit inside the wall and poke through the linings: shown until the linings go on
+  p.inwall = /^frame_(95072|125146|197758)_0$/.test(nm);
+}
+// and the small brackets that hold those braces
+{
+  const boxes = parts.filter(p => p.inwall).map(p => new THREE.Box3().setFromObject(p.node).expandByScalar(0.05)), sz = new THREE.Vector3();
+  for (const p of parts) {
+    if (p.inwall || !/^frame_/.test(ORIGS[p.node.name] || p.node.name) || p.appear < 140 || p.appear >= 196) continue;
+    _bb.setFromObject(p.node); _bb.getSize(sz);
+    if (Math.max(sz.x, sz.y, sz.z) < 0.35 && boxes.some(b => b.intersectsBox(_bb))) p.inwall = true;
+  }
+}
+// plumbing rough-in (stages 3-4): the film's water and waste pipes (bathroom, and the kitchen sink's supply and waste)
+const plumbing = new THREE.Group();
+{
+  const add = (pts, r, mat) => {
+    const path = new THREE.CurvePath();
+    for (let i = 1; i < pts.length; i++) path.add(new THREE.LineCurve3(toY(...pts[i - 1]), toY(...pts[i])));
+    const m = new THREE.Mesh(new THREE.TubeGeometry(path, Math.max(8, Math.round(path.getLength() * 30)), r, 10, false), matFor(mat));
+    m.castShadow = m.receiveShadow = true; plumbing.add(m);
+  };
+  for (const p of meta.pipes || []) if (!/^conduit/.test(p.name)) add(p.pts, p.r, p.mat);
+  scene.add(plumbing);
+}
+// deck roof fascia (finishes stage): the deck ceiling sits 340 mm under the roof, so close the gap at the open gable end and
+// along both eaves with black fascia boards and a short soffit return, so the steel rafters and purlins are not on show
+const fascia = new THREE.Group();
+{
+  const cladPart = parts.find(p => /^clad_/.test(ORIGS[p.node.name] || p.node.name) && !/roof/.test(ORIGS[p.node.name] || p.node.name));
+  let mat = null; if (cladPart) cladPart.node.traverse(o => { if (!mat && o.isMesh) mat = o.material; });
+  mat = mat || new THREE.MeshStandardMaterial({ color: 0x2b2d30, roughness: 0.6 });
+  const RIDGE_Y = 3.65, RIDGE_Z = 4.08, H = 0.42, T = 0.025;
+  const zs = (y) => y <= RIDGE_Y ? RIDGE_Z - (RIDGE_Y - y) * 0.703 : RIDGE_Z - (y - RIDGE_Y) * 0.519;   // deck ceiling level (Blender)
+  const toThree = new THREE.Matrix4().set(0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1);         // shape (y, z) + depth x -> three
+  const plate = (pts, x0, depth) => {                    // a flat board in a Blender y-z plane, from x0 for depth
+    const sh = new THREE.Shape(pts.map(([y, z]) => new THREE.Vector2(y, z)));
+    const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false }); g.applyMatrix4(toThree); g.translate(x0, 0, 0);
+    const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; fascia.add(m);
+  };
+  // gable end, one board per roof slope, from the ceiling up past the roof underside
+  for (const yo of [1.70, 7.02]) plate([[yo, zs(yo)], [RIDGE_Y, RIDGE_Z], [RIDGE_Y, RIDGE_Z + H], [yo, zs(yo) + H]], 13.72, T);
+  // eave fascias along the deck, and the soffit returns from the ceiling edge out to them
+  const X0 = 11.03, X1 = 13.72 + T;
+  for (const [yo, ye] of [[1.70, 1.81], [7.02, 6.91]]) {
+    const y0 = Math.min(yo, ye), y1 = Math.max(yo, ye);
+    plate([[yo - Math.sign(ye - yo) * T, zs(yo)], [yo, zs(yo)], [yo, zs(yo) + H], [yo - Math.sign(ye - yo) * T, zs(yo) + H]], X0, X1 - X0);
+    plate([[y0, zs(y0) - 0.012], [y1, zs(y1) - 0.012], [y1, zs(y1) + 0.008], [y0, zs(y0) + 0.008]], X0, X1 - X0);
+  }
+  fascia.visible = false; scene.add(fascia);
+}
+// connectors at the finishes stage: where each water and waste pipe comes through the wall linings, tiles or floor
+const connectors = new THREE.Group();
+{
+  const fit = new THREE.MeshStandardMaterial({ color: 0xc9ccd1, metalness: 1, roughness: 0.28 });
+  const targets = parts.filter(p => p.baseVis && p.stage === 5).map(p => p.node);
+  const rc = new THREE.Raycaster(); rc.near = 0; rc.far = 0.45;
+  const stub = (a, b, r, mat) => {                       // a, b in three coords: pipe stub from a to b with a fitting on the end
+    const d = b.clone().sub(a), L = d.length(); d.normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 12), matFor(mat));
+    m.position.copy(a).addScaledVector(d, L / 2); m.quaternion.copy(q); connectors.add(m);
+    const f = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.45, r * 1.45, 0.035, 12), fit);
+    f.position.copy(b).addScaledVector(d, -0.0175); f.quaternion.copy(q); connectors.add(f);
+  };
+  const ends = [];
+  for (const p of meta.pipes || []) {
+    if (/^conduit/.test(p.name)) continue;
+    const E = toY(...p.pts[p.pts.length - 1]);
+    // hot and cold that end at the same point (the kitchen sink) sit side by side, 80 mm apart
+    const dup = ends.some(e => e.distanceTo(E) < 0.03); ends.push(E.clone());
+    if (p.pts[p.pts.length - 1][2] < 0.7) {                // comes up through the floor: a stub just above the floor
+      rc.set(E.clone().add(new THREE.Vector3(0, 0.3, 0)), new THREE.Vector3(0, -1, 0));
+      const h = rc.intersectObjects(targets, true)[0], top = h ? h.point.y : E.y;
+      stub(new THREE.Vector3(E.x, top - 0.03, E.z), new THREE.Vector3(E.x, top + 0.05, E.z), p.r, p.mat);
+      continue;
+    }
+    // ends in a wall: come out of the lining on the side of its own fixture (bath, vanity, shower, WC or kitchen sink)
+    const fx = /vanity/.test(p.name) ? 'vanity_' : /shower|rose/.test(p.name) ? 'shower_' : /wc/.test(p.name) ? 'wc_' : /bath/.test(p.name) ? 'bath_'
+      : /main/.test(p.name) ? 'k_sink' : null;
+    let box = null, bd = 1e9;
+    for (const key of fx ? [fx] : ['vanity_', 'shower_', 'wc_', 'bath_', 'k_sink']) {
+      const b = new THREE.Box3(); for (const q of parts) if ((ORIGS[q.node.name] || q.node.name).startsWith(key)) b.expandByObject(q.node);
+      const dd = b.isEmpty() ? 1e9 : b.distanceToPoint(E); if (dd < bd) { bd = dd; box = b; }
+    }
+    const c = box.getCenter(new THREE.Vector3()).sub(E); c.y = 0;
+    // try the two directions towards the fixture (the larger first) and use the first that meets a wall lining
+    const dx = new THREE.Vector3(Math.sign(c.x) || 1, 0, 0), dz = new THREE.Vector3(0, 0, Math.sign(c.z) || 1);
+    let dir = Math.abs(c.x) > Math.abs(c.z) ? dx : dz, h = null;
+    for (const d of Math.abs(c.x) > Math.abs(c.z) ? [dx, dz] : [dz, dx]) {
+      rc.set(E.clone().addScaledVector(d, 0.2), d.clone().negate());           // look back at the wall from the room side
+      const hh = rc.intersectObjects(targets, true).filter(q => q.distance < 0.2 + 0.25)[0];
+      if (hh && hh.distance > 0.02) { dir = d; h = hh; break; }
+    }
+    if (dup) { const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(0.08); E.add(side); if (h) h.point.add(side); }
+    if (h && h.distance > 0.02) stub(E, h.point.clone().addScaledVector(dir, 0.05), p.r, p.mat);
+    else {                                                                        // stands free in a cupboard: the riser above the floor
+      rc.set(E.clone().add(new THREE.Vector3(0, 0.05, 0)), new THREE.Vector3(0, -1, 0)); rc.far = 1.5;
+      const f = rc.intersectObjects(targets, true)[0]; rc.far = 0.45;
+      stub(new THREE.Vector3(E.x, (f ? f.point.y : 0.6) - 0.02, E.z), E, p.r, p.mat);
+    }
+  }
+  connectors.visible = false; scene.add(connectors);
 }
 // builder's walkway and ramp (stages 1-4): boards over the deck frame to the door, then a ramp down to the ground
 const ramp = new THREE.Group(), rampTris = [];
@@ -641,8 +745,11 @@ const ramp = new THREE.Group(), rampTris = [];
 let STAGE = 6, FURN_ON = true, ROOF_ON = true;
 function applyStage(skipWorld) {
   for (const p of parts)
-    p.node.visible = p.baseVis && p.stage <= STAGE && (!p.furn || FURN_ON) && !(p.roof && !ROOF_ON);
+    p.node.visible = p.baseVis && p.stage <= STAGE && (!p.furn || FURN_ON) && !(p.roof && !ROOF_ON) && !(p.inwall && STAGE >= 5);
   ramp.visible = STAGE <= 4;
+  plumbing.visible = STAGE === 3 || STAGE === 4;
+  connectors.visible = STAGE === 5;
+  fascia.visible = STAGE >= 5 && ROOF_ON;
   for (const o of sceneryObjs) o.visible = SCENERY_ON;
   scene.background = SCENERY_ON ? PADDOCK.bg : PLAIN.bg; scene.fog = SCENERY_ON ? PADDOCK.fog : null;
   hemi.color.copy(SCENERY_ON ? PADDOCK.hc : PLAIN.hc); hemi.groundColor.copy(SCENERY_ON ? PADDOCK.hg : PLAIN.hg);
@@ -787,7 +894,7 @@ let lockTry = 0;
 function lockPlain() {
   lockTry = 2;
   let p; try { p = renderer.domElement.requestPointerLock(); } catch (e) { enterDrag(); return; }
-  if (p && p.catch) p.catch(enterDrag);
+  if (p && p.catch) p.catch(() => document.body.classList.remove('walking'));
 }
 function startWalk() {
   document.body.classList.add('started');
@@ -848,7 +955,7 @@ if (TOUCH) {
     document.body.classList.remove('walking'); stick.id = lookT.id = null; stick.x = stick.y = 0; base.classList.remove('on'); });
 }
 renderer.domElement.addEventListener('click', () => { if (!locked() && !document.body.classList.contains('walking')) startWalk(); });
-document.addEventListener('pointerlockerror', () => { if (lockTry !== 1) enterDrag(); });
+document.addEventListener('pointerlockerror', () => { if (lockTry !== 1) document.body.classList.remove('walking'); });
 // mouse speed slider on the pause card (its clicks must not start walking)
 const sens = document.getElementById('sens'), sensv = document.getElementById('sensv');
 if (sens) {
@@ -876,28 +983,31 @@ addEventListener('keydown', e => {
 addEventListener('keydown', e => { if (e.code === 'Escape' && dragMode) document.body.classList.remove('walking'); });
 
 
-// ------------------------------------------------------------------ side panel (demo)
+// ------------------------------------------------------------------ side menu on the pause screen (demo)
 {
-  const panel = document.getElementById('panel');
-  for (const ev of ['click', 'pointerdown', 'mousedown', 'touchstart']) panel.addEventListener(ev, e => e.stopPropagation());
-  document.getElementById('ptoggle').addEventListener('click', () => panel.classList.toggle('shut'));
-  if (TOUCH) panel.classList.add('shut');
+  const card = document.getElementById('card'), hintEl = document.getElementById('hint');
+  // nothing in the menu starts the walk except the orange button (clicking the view on the right also does)
+  for (const ev of ['click', 'pointerdown', 'mousedown', 'touchstart']) card.addEventListener(ev, e => e.stopPropagation());
+  card.querySelector('.go').addEventListener('click', () => { if (document.body.classList.contains('ready')) startWalk(); });
+  if (TOUCH) document.getElementById('resume').textContent = 'Tap the view to walk on';
   let busy = 0;
   const run = () => { document.body.classList.add('updating'); clearTimeout(busy);
     setTimeout(() => { applyStage(); busy = setTimeout(() => document.body.classList.remove('updating'), 150); }, 30); };
-  for (const r of panel.querySelectorAll('input[name=stage]')) r.addEventListener('change', () => { STAGE = +r.value; run(); });
+  for (const r of card.querySelectorAll('input[name=stage]')) r.addEventListener('change', () => { STAGE = +r.value; run(); });
   document.getElementById('tFurn').addEventListener('change', e => { FURN_ON = e.target.checked; run(); });
   document.getElementById('tRoof').addEventListener('change', e => { ROOF_ON = e.target.checked; run(); });
-  for (const r of panel.querySelectorAll('input[name=scen]')) r.addEventListener('change', () => { SCENERY_ON = r.value === 'paddock'; run(); });
-  // keys 1-6 pick the stage while walking (the mouse is captured then, so the panel cannot be clicked)
+  for (const r of card.querySelectorAll('input[name=scen]')) r.addEventListener('change', () => { SCENERY_ON = r.value === 'paddock'; run(); });
+  // keys 1-6 change the stage while walking
   addEventListener('keydown', e => {
     const m = /^Digit([1-6])$/.exec(e.code); if (!m || e.repeat) return;
     STAGE = +m[1]; run();
   });
-  const show = () => { document.getElementById('nowstage').textContent = STAGE + ' ' + STAGE_NAMES[STAGE];
-    panel.querySelector(`input[name=stage][value="${STAGE}"]`).checked = true;
+  const show = () => {
+    card.querySelector(`input[name=stage][value="${STAGE}"]`).checked = true;
     document.getElementById('tFurn').checked = FURN_ON; document.getElementById('tRoof').checked = ROOF_ON;
-    panel.querySelector(`input[name=scen][value="${SCENERY_ON ? 'paddock' : 'plain'}"]`).checked = true; };
+    card.querySelector(`input[name=scen][value="${SCENERY_ON ? 'paddock' : 'plain'}"]`).checked = true;
+    hintEl.textContent = TOUCH ? '' : `Stage ${STAGE} · ${STAGE_NAMES[STAGE]}   ·   1–6 change stage   ·   Esc menu`;
+  };
   addEventListener('stagechange', show); show();
   window.walkStage = (st, opt = {}) => { STAGE = st; if ('furn' in opt) FURN_ON = opt.furn; if ('roof' in opt) ROOF_ON = opt.roof;
     if ('scenery' in opt) SCENERY_ON = opt.scenery; applyStage();
@@ -917,6 +1027,7 @@ function collide() {
   if (player.start.y - RAD < GROUND) { player.translate(new THREE.Vector3(0, GROUND - (player.start.y - RAD), 0)); onFloor = true; }
 }
 function step(dt) {
+  if (!document.body.classList.contains('walking')) { for (const k in keys) keys[k] = false; jumpQueued = false; }
   const crouching = !!keys.KeyC || touchCrouch;
   const sp = crouching ? CROUCH_SPEED : (keys.ShiftLeft || keys.ShiftRight || touchRun) ? RUN : WALK;
   if (jumpQueued) { jumpQueued = false; if (onFloor && !crouching) { vel.y = JUMP_V; onFloor = false; } }
