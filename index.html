@@ -82,6 +82,38 @@
   #updating { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 21; background: rgba(30, 32, 36, 0.75);
               color: #fff; padding: 5px 12px; border-radius: 8px; font-size: 12px; display: none; }
   body.updating #updating { display: block; }
+  /* scenery chips (15 Dec) */
+  .row3 { display: flex; gap: 6px 20px; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  .chips .lab { width: 100%; font-size: 12px; color: #6b6b6b; }
+  #card .chip { display: inline-flex; align-items: center; padding: 5px 12px; border: 1px solid #d9d5cf; border-radius: 16px;
+                font-size: 13px; background: #fff; user-select: none; }
+  #card .chip input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+  #card .chip:hover { border-color: #d67828; }
+  #card .chip:has(input:checked) { background: #d67828; border-color: #d67828; color: #fff; }
+  /* code box, fly mode, sheep (15 Dec) */
+  #coderow { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  #code { width: 130px; padding: 5px 9px; border: 1px solid #d9d5cf; border-radius: 8px; font: inherit; font-size: 13px; }
+  #codego { padding: 5px 12px; border: 0; border-radius: 8px; background: #d67828; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+  #codemsg { font-size: 12px; color: #6b6b6b; width: 100%; min-height: 15px; }
+  #funhud { position: fixed; left: 14px; top: 12px; z-index: 6; display: none; background: rgba(30, 32, 36, 0.6); color: #fff;
+            padding: 5px 11px; border-radius: 8px; font-size: 13px; pointer-events: none; }
+  body:not(.walking) #funhud { display: none !important; }
+  #xhair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid rgba(255, 255, 255, 0.85);
+           border-radius: 50%; box-shadow: 0 0 3px rgba(0, 0, 0, 0.5); pointer-events: none; display: none; z-index: 6; }
+  body.walking.sheepmode #xhair { display: block; }
+  #bfire { right: calc(108px + env(safe-area-inset-right)); bottom: 108px; display: none; }
+  body.sheepmode #bfire { display: block; background: rgba(214, 120, 40, 0.75) !important; }
+  /* furniture chosen piece by piece (15 Dec) */
+  #furnpick { margin: 8px 0 4px; }
+  #furnpick summary { cursor: pointer; font-size: 13px; color: #d67828; user-select: none; }
+  #furnpick summary #furncount { color: #8a8a8a; font-size: 12px; margin-left: 4px; }
+  #furnpick .chips { margin-top: 8px; }
+  /* wardrobe doors (15 Dec) */
+  #usetip { position: fixed; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); display: none; z-index: 6; pointer-events: none;
+            background: rgba(30, 32, 36, 0.62); color: #fff; padding: 5px 12px; border-radius: 8px; font-size: 13px; white-space: pre; }
+  body:not(.walking) #usetip { display: none !important; }
+  #buse { right: calc(194px + env(safe-area-inset-right)); bottom: 18px; display: none; background: rgba(214, 120, 40, 0.75) !important; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
@@ -102,15 +134,28 @@
     <label class="stg"><input type="radio" name="stage" value="5"><span class="n">5</span><span><b>Finishes</b><small>Wall and ceiling linings, tiles, timber floor, deck boards, steps and screen, with the water and waste connectors showing</small></span></label>
     <label class="stg"><input type="radio" name="stage" value="6" checked><span class="n">6</span><span><b>Joinery and fixtures</b><small>Kitchen, vanity, wardrobe, bath, WC, shower, taps and lights</small></span></label>
   </div>
-  <div class="row2">
-    <div><div class="sec">Show</div>
-      <label class="opt"><input type="checkbox" id="tFurn" checked>Furniture</label>
-      <label class="opt"><input type="checkbox" id="tRoof" checked>Roof</label>
-      <label class="opt dis"><input type="checkbox" disabled>Labels<em>coming soon</em></label></div>
-    <div><div class="sec">Scenery</div>
-      <label class="opt"><input type="radio" name="scen" value="paddock" checked>Paddock</label>
-      <label class="opt"><input type="radio" name="scen" value="plain">Plain</label></div>
+  <div class="sec">Show</div>
+  <div class="row3">
+    <label class="opt"><input type="checkbox" id="tFurn" checked>Furniture</label>
+    <label class="opt"><input type="checkbox" id="tRoof" checked>Roof</label>
+    <label class="opt"><input type="checkbox" id="tPeople">People (scale)</label>
+    <label class="opt dis"><input type="checkbox" disabled>Labels<em>coming soon</em></label>
   </div>
+  <details id="furnpick"><summary>Choose furniture pieces <span id="furncount"></span></summary><div class="chips" id="furnchips"></div></details>
+  <div class="sec">Scenery</div>
+  <div class="chips"><span class="lab">Setting</span>
+    <label class="chip"><input type="radio" name="scen" value="vineyard" checked>Vineyard</label>
+    <label class="chip"><input type="radio" name="scen" value="coast">Ocean clifftop</label>
+    <label class="chip"><input type="radio" name="scen" value="alpine">Snowy mountains</label>
+    <label class="chip"><input type="radio" name="scen" value="plain">Plain</label>
+  </div>
+  <div class="chips"><span class="lab">Light</span>
+    <label class="chip"><input type="radio" name="light" value="day" checked>Day</label>
+    <label class="chip"><input type="radio" name="light" value="sunset">Sunset</label>
+    <label class="chip"><input type="radio" name="light" value="night">Night</label>
+  </div>
+  <div id="sensrow"><span id="senslab">Mouse speed</span> <input id="sens" type="range" min="0.25" max="3" step="0.05" value="1"> <span id="sensv">1×</span></div>
+  <div id="coderow"><input id="code" type="text" placeholder="Enter a code" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20"><button id="codego">OK</button><span id="codemsg"></span></div>
   <div class="sec">Controls</div>
   <table>
     <tr><td>W A S D</td><td>walk (or the arrow keys)</td></tr>
@@ -118,12 +163,12 @@
     <tr><td>Shift</td><td>walk faster</td></tr>
     <tr><td>C</td><td>crouch (hold)</td></tr>
     <tr><td>Space</td><td>jump</td></tr>
+    <tr><td>E</td><td>open or close the wardrobe (look at it from close by)</td></tr>
     <tr><td>R</td><td>back to the start</td></tr>
     <tr><td>1 – 6</td><td>change the build stage</td></tr>
     <tr><td>Esc</td><td>this menu (click the view or the button to carry on)</td></tr>
   </table>
   <div class="touchhelp">Left thumb: walk (drag anywhere on the left)<br>Right thumb: drag to look<br>Buttons: jump, crouch, run, pause</div>
-  <div id="sensrow"><span id="senslab">Mouse speed</span> <input id="sens" type="range" min="0.25" max="3" step="0.05" value="1"> <span id="sensv">1×</span></div>
   <div id="load"></div>
 </div><div id="resume">Click the view to walk on</div></div>
 <div id="updating">Updating…</div>
