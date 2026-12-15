@@ -64,7 +64,7 @@ const top = new THREE.DirectionalLight(0xffffff, 0.8);
 top.position.copy(toY(8.0, 4.3, 12)); top.target.position.copy(CEN); scene.add(top, top.target);
 const hemi = new THREE.HemisphereLight(0xf4f6fa, 0xb8b4ac, 0.55);
 scene.add(hemi);
-const GROUND = -0.3;                                     // site ground level (three y)
+const GROUND = 0;                                        // site ground level (three y): no slab, footings sit in the ground
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.28 }));
 ground.rotation.x = -Math.PI / 2; ground.position.set(7.8, GROUND, -4.3); ground.receiveShadow = true;
 scene.add(ground);
@@ -1270,13 +1270,21 @@ const FURN_ITEMS = [
   ['rug', 'Rug', /^bed_rug/],
   ['pictures', 'Pictures', /^bed_pictures/],
   ['couch', 'Couch', /^couch_/],
+  ['ottoman', 'Ottoman', /^ottoman/],
   ['tv', 'TV and TV unit', /^tv/],
   ['bench', 'Wine display bench', /^(display_bench|wine_bottle)/],
-  ['loungers', 'Deck loungers', /^lounger/],
-  ['decktable', 'Deck side table', /^deck_side_table/],
+  ['loungers', 'Loungers and side table', /^(lounger|deck_side_table)/],
+  ['ddining', 'Outdoor dining set', /^outdoor_dining/],
   ['nook', 'Dining nook', /^nook_/],
 ];
-const FURN_SEL = Object.fromEntries(FURN_ITEMS.map(f => [f[0], true]));
+// the menu groups pieces by room; a pair in [ ] is an either-or choice (picking one takes the other away)
+const FURN_ROOMS = [
+  ['Deck', [['loungers', 'ddining']]],
+  ['Main room', ['bed', 'bedside', 'rug', 'pictures', ['couch', 'ottoman'], 'tv', 'bench']],
+  ['Kitchen', ['nook']],
+];
+const FURN_DEF = Object.fromEntries(FURN_ITEMS.map(f => [f[0], !['ottoman', 'ddining'].includes(f[0])]));   // the standard set
+const FURN_SEL = { ...FURN_DEF };
 function stageOf(nm, p) {
   if (/^(site_pad|footing|floorsheet)/.test(nm)) return 1;
   if (/^frame_/.test(nm)) return p.appear < 140 ? 1 : 2;           // bearers and joists (cabin and deck) go in first
@@ -1300,6 +1308,8 @@ const _bb = new THREE.Box3();
 for (const p of parts) {
   const nm = ORIGS[p.node.name] || p.node.name;
   p.baseVis = p.node.visible;
+  // the concrete slab in the design files is not being laid: the cabin stands on its footings, so it never shows
+  if (/^site_pad/.test(nm)) { p.baseVis = false; p.node.visible = false; }
   p.stage = stageOf(nm, p);
   p.furn = FURN_RE.test(nm);
   p.fk = p.furn ? (FURN_ITEMS.find(f => f[2].test(nm)) || ['other'])[0] : null;
@@ -1461,7 +1471,7 @@ function buildWorld() {
   const shown = (o) => { for (let a = o; a; a = a.parent) if (!a.visible) return false; return true; };
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]; let n = 0;
   gltf.scene.traverse(o => {
-    if (!o.isMesh || !shown(o)) return;
+    if (!o.isMesh || o.userData.noCollide || !shown(o)) return;   // moving door leaves collide on their own
     const g = o.geometry, pos = g.attributes.position, idx = g.index;
     const cnt = idx ? idx.count : pos.count;
     for (let i = 0; i < cnt; i += 3) {
@@ -1565,7 +1575,8 @@ const locked = () => document.pointerLockElement === renderer.domElement;
 // drag-to-look (hold the button and drag), so the page always works.
 const overlay = document.getElementById('start'), hint = document.getElementById('hint');
 let dragMode = false, drag = null;
-let SENS = 1;
+let SENS = 1, WSPD = 1;
+try { WSPD = +(localStorage.getItem('cabinWalkSpeed') || 1) || 1; } catch (e) { /* ignore */ }
 try { SENS = +(localStorage.getItem('cabinWalkMouse') || 1) || 1; } catch (e) { /* storage blocked: default */ }
 const look = (dx, dy, k) => {
   // Chrome on Windows sometimes reports a huge jump in one mouse event while the mouse is captured; ignore those
@@ -1649,10 +1660,18 @@ document.addEventListener('pointerlockerror', () => { if (lockTry !== 1) documen
 // mouse speed slider on the pause card (its clicks must not start walking)
 const sens = document.getElementById('sens'), sensv = document.getElementById('sensv');
 if (sens) {
-  const show = () => { sensv.textContent = SENS.toFixed(2).replace(/0$/, '') + '×'; };
+  const show = () => { sensv.textContent = +SENS.toFixed(2) + '×'; };
   sens.value = SENS; show();
   sens.addEventListener('input', () => { SENS = +sens.value; show(); try { localStorage.setItem('cabinWalkMouse', SENS); } catch (e) { /* ignore */ } });
   for (const ev of ['click', 'pointerdown', 'mousedown']) document.getElementById('sensrow').addEventListener(ev, e => e.stopPropagation());
+}
+// walking speed slider, same rules as the mouse speed
+const spd = document.getElementById('spd'), spdv = document.getElementById('spdv');
+if (spd) {
+  const show = () => { spdv.textContent = +WSPD.toFixed(2) + '×'; };
+  spd.value = WSPD; show();
+  spd.addEventListener('input', () => { WSPD = +spd.value; show(); try { localStorage.setItem('cabinWalkSpeed', WSPD); } catch (e) { /* ignore */ } });
+  for (const ev of ['click', 'pointerdown', 'mousedown']) document.getElementById('spdrow').addEventListener(ev, e => e.stopPropagation());
 }
 document.addEventListener('pointerlockchange', () => { if (!dragMode) document.body.classList.toggle('walking', locked()); });
 document.addEventListener('mousemove', e => { if (locked()) look(e.movementX, e.movementY, 0.0022); });
@@ -1687,19 +1706,30 @@ addEventListener('keydown', e => { if (e.code === 'Escape' && dragMode) document
   document.getElementById('tFurn').addEventListener('change', e => {
     FURN_ON = e.target.checked;
     // ticking Furniture again with every piece switched off brings them all back
-    if (FURN_ON && !FURN_ITEMS.some(f => FURN_SEL[f[0]])) for (const f of FURN_ITEMS) FURN_SEL[f[0]] = true;
+    if (FURN_ON && !FURN_ITEMS.some(f => FURN_SEL[f[0]])) Object.assign(FURN_SEL, FURN_DEF);
     show(); run(); });
   {
     const box = document.getElementById('furnchips');
-    for (const [k, label] of FURN_ITEMS) {
+    const name = Object.fromEntries(FURN_ITEMS.map(f => [f[0], f[1]]));
+    const pairOf = {}; for (const [, items] of FURN_ROOMS) for (const it of items) if (Array.isArray(it)) for (const k of it) pairOf[k] = it;
+    const chip = (k, parent) => {
       const l = document.createElement('label'); l.className = 'chip';
-      l.innerHTML = `<input type="checkbox" data-piece="${k}" checked>${label}`; box.appendChild(l);
+      l.innerHTML = `<input type="checkbox" data-piece="${k}">${name[k]}`; parent.appendChild(l);
       l.firstChild.addEventListener('change', e => {
         FURN_SEL[k] = e.target.checked;
-        // picking a piece while Furniture is off switches Furniture back on, showing just the chosen pieces
+        if (e.target.checked && pairOf[k]) for (const o of pairOf[k]) if (o !== k) FURN_SEL[o] = false;      // either-or
+        // picking a piece while Furniture is off switches Furniture back on, showing just the chosen piece
         if (e.target.checked && !FURN_ON) { FURN_ON = true; for (const f of FURN_ITEMS) FURN_SEL[f[0]] = f[0] === k; }
         if (!FURN_ITEMS.some(f => FURN_SEL[f[0]])) FURN_ON = false;
         show(); run(); });
+    };
+    for (const [room, items] of FURN_ROOMS) {
+      const hd = document.createElement('span'); hd.className = 'lab room'; hd.textContent = room; box.appendChild(hd);
+      for (const it of items) {
+        if (!Array.isArray(it)) { chip(it, box); continue; }
+        const pr = document.createElement('span'); pr.className = 'pair'; box.appendChild(pr);
+        it.forEach((k, n) => { if (n) { const o = document.createElement('span'); o.className = 'or'; o.textContent = 'or'; pr.appendChild(o); } chip(k, pr); });
+      }
     }
   }
   document.getElementById('tRoof').addEventListener('change', e => { ROOF_ON = e.target.checked; run(); });
@@ -1715,7 +1745,8 @@ addEventListener('keydown', e => { if (e.code === 'Escape' && dragMode) document
     document.getElementById('tFurn').checked = FURN_ON; document.getElementById('tRoof').checked = ROOF_ON;
     for (const c of card.querySelectorAll('#furnchips input')) c.checked = FURN_ON && FURN_SEL[c.dataset.piece];
     const n = FURN_ON ? FURN_ITEMS.filter(f => FURN_SEL[f[0]]).length : 0;
-    document.getElementById('furncount').textContent = STAGE < 6 ? 'furniture shows at stage 6' : n === FURN_ITEMS.length ? 'all shown' : `${n} of ${FURN_ITEMS.length} shown`;
+    document.getElementById('furncount').textContent = STAGE < 6 ? 'furniture shows at stage 6' : !FURN_ON ? 'none shown'
+      : FURN_ITEMS.every(f => FURN_SEL[f[0]] === FURN_DEF[f[0]]) ? 'standard set' : `${n} pieces shown`;
     card.querySelector(`input[name=scen][value="${SETTING}"]`).checked = true;
     card.querySelector(`input[name=light][value="${LIGHTING}"]`).checked = true;
     hintEl.textContent = TOUCH ? '' : `Stage ${STAGE} · ${STAGE_NAMES[STAGE]}   ·   1–6 change stage   ·   Esc menu`;
@@ -1932,6 +1963,34 @@ let funTick = () => {};
 // Wardrobe rebuilt in oak to match the wall linings (15 Dec) with the inside from the joinery drawing
 // (1,600 wide, two bays 738 / 756, a hanging rail over 900 of hanging space and two shelves of 432 below in each bay).
 // Two sliding doors: E (or the Open button on a phone) slides the door you look at aside; E again closes it.
+// ------------------------------------------------------------------ E to use things: one prompt and one phone button for everything you can open
+// Each entry: aim() -> distance along your view (or null), use(), label(), near() (optional: offer it without aiming, e.g. an open wardrobe close by)
+const USE = [];
+let useTick = () => {};
+{
+  const tip = document.createElement('div'); tip.id = 'usetip'; document.body.appendChild(tip);
+  let bUse = null, cur = null;
+  const go = () => { if (cur) cur.use(); };
+  if (TOUCH) {
+    bUse = document.createElement('button'); bUse.id = 'buse'; bUse.textContent = 'Open'; document.getElementById('tbtns').appendChild(bUse);
+    bUse.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); go(); });
+    bUse.addEventListener('click', e => e.stopPropagation());
+  }
+  addEventListener('keydown', e => { if (e.code === 'KeyE' && !e.repeat && document.body.classList.contains('walking')) go(); });
+  useTick = () => {
+    cur = null;
+    if (document.body.classList.contains('walking')) {
+      let best = 2.4;
+      for (const it of USE) { const d = it.aim(); if (d !== null && d !== undefined && d < best) { best = d; cur = it; } }
+      if (!cur) for (const it of USE) if (it.near && it.near()) { cur = it; break; }
+    }
+    const label = cur ? cur.label() : '';
+    tip.textContent = TOUCH ? '' : `E  ${label}`; tip.style.display = cur && !TOUCH ? 'block' : 'none';
+    if (bUse) { bUse.textContent = label.split(' ')[0] || 'Open'; bUse.style.display = cur ? 'block' : 'none'; }
+  };
+  window.walkUse = (cmd) => { if (cmd === 'use') go(); return cur ? cur.label() : null; };
+}
+
 let robeTick = () => {};
 {
   const byName = (n) => parts.find(p => (ORIGS[p.node.name] || p.node.name) === n);
@@ -2088,15 +2147,8 @@ let robeTick = () => {};
   let open = null, t = 0;                                              // open: null | 'L' | 'R'; t eases 0..1
 
   // ---- interaction: look at the wardrobe from close by; E (or Open on a phone) slides the door you look at
-  const tip = document.createElement('div'); tip.id = 'usetip'; document.body.appendChild(tip);
-  let bUse = null;
-  if (TOUCH) {
-    bUse = document.createElement('button'); bUse.id = 'buse'; bUse.textContent = 'Open'; document.getElementById('tbtns').appendChild(bUse);
-    bUse.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); use(); });
-    bUse.addEventListener('click', e => e.stopPropagation());
-  }
   const o = new THREE.Vector3(), dir = new THREE.Vector3();
-  let aim = null;                                                      // 'L' | 'R' | null
+  let aim = null, aimD = 0;                                           // aim: 'L' | 'R' | null; aimD: how far
   const aimAt = () => {
     if (!grp.visible || !document.body.classList.contains('walking')) return null;
     cam.getWorldPosition(o); cam.getWorldDirection(dir);
@@ -2104,12 +2156,13 @@ let robeTick = () => {};
     const tt = (-5.93 - o.z) / dir.z; if (tt < 0 || tt > 2.4) return null;
     const x = o.x + dir.x * tt, h = o.y + dir.y * tt;
     if (x < X0 - 0.05 || x > X1 + 0.05 || h < 0.6 || h > 2.6) return null;
-    return x < (X0 + X1) / 2 ? 'L' : 'R';
+    aimD = tt; return x < (X0 + X1) / 2 ? 'L' : 'R';
   };
   const use = () => {
     if (open) open = null; else { const a = aimAt(); if (a) open = a; }
   };
-  addEventListener('keydown', e => { if (e.code === 'KeyE' && !e.repeat && document.body.classList.contains('walking')) use(); });
+  USE.push({ aim: () => (aimAt() ? aimD : null), use: () => use(), label: () => (open ? 'Close' : 'Open') + ' wardrobe',
+    near: () => !!open && grp.visible && o.distanceTo(P((X0 + X1) / 2, 5.9, 1.6)) < 3 });
   window.walkRobe = (cmd) => { if (cmd === 'use') use(); else if (cmd === 'L' || cmd === 'R' || cmd === null) open = cmd; return { open, aim: aimAt(), t: +t.toFixed(2) }; };
 
   robeTick = (dt) => {
@@ -2119,19 +2172,194 @@ let robeTick = () => {};
     // left door slides right in front of the right one; right door slides left behind the left one
     dL.position.x = open === 'L' || (!open && dL.position.x > 0) ? SLIDE * e : 0;
     dR.position.x = open === 'R' || (!open && dR.position.x < 0) ? -SLIDE * e : 0;
-    aim = aimAt();
-    const label = open ? 'Close wardrobe' : 'Open wardrobe';
-    const show = !!(aim || (open && grp.visible && document.body.classList.contains('walking') && o.distanceTo(P((X0 + X1) / 2, 5.9, 1.6)) < 3));
-    tip.textContent = TOUCH ? '' : `E  ${label}`; tip.style.display = show && !TOUCH ? 'block' : 'none';
-    if (bUse) { bUse.textContent = open ? 'Close' : 'Open'; bUse.style.display = show ? 'block' : 'none'; }
   };
+}
+
+// ------------------------------------------------------------------ doors that open (E), and the kitchen doorway's jamb
+// The model has the bathroom and toilet doors standing open against the wall, the sliding door open (its panel parked
+// behind the fixed one) and the shower screen closed; each starts like that and E swaps it.
+// Moving leaves are kept out of the collision world; while they stand in the way they push the walker back (doorPush).
+let doorTick = () => {}, doorPush = () => {};
+{
+  const byName = (n) => parts.find(p => (ORIGS[p.node.name] || p.node.name) === n);
+  const P = (x, y, h) => new THREE.Vector3(x, h, -y);
+  const walking = () => document.body.classList.contains('walking');
+  const shownNode = (n) => { for (let a = n; a; a = a.parent) if (!a.visible) return false; return true; };
+
+  // ---- the kitchen-to-bedroom doorway: two steel studs ran 80 mm past the end of the wall lining into the opening;
+  // a lining-board jamb now covers them (from stage 5, with the linings)
+  {
+    const lp = byName('plining-1_p0_4_0'); let mat = null;
+    if (lp) lp.node.traverse(o => { if (o.isMesh && !mat) mat = o.material; });
+    // south side covers the two studs; the north side is a thin board over the bare stud face between the linings
+    for (const [y0, y1, top, nm] of [[5.393, 5.499, 3.13, 'jamb_kitchen_door_s'], [6.242, 6.254, 2.86, 'jamb_kitchen_door_n']]) {
+      const g = new THREE.BoxGeometry(6.757 - 6.633, top - 0.6, y1 - y0); g.translate((6.633 + 6.757) / 2, (0.6 + top) / 2, -(y0 + y1) / 2);
+      const jamb = new THREE.Mesh(g, mat || new THREE.MeshStandardMaterial({ color: 0xc9ab84 })); jamb.name = nm;
+      jamb.castShadow = jamb.receiveShadow = true; gltf.scene.add(jamb);
+      parts.push({ node: jamb, baseVis: true, stage: 5, furn: false, fk: null, roof: false, inwall: false });
+    }
+  }
+
+  const doors = [];
+  const ray = new THREE.Ray(), o = new THREE.Vector3(), dir = new THREE.Vector3(), hitP = new THREE.Vector3(), bx = new THREE.Box3();
+  // pv: plan pose of a point at state s (0 = as modelled, 1 = swapped); seg: [near, far] plan points of the leaf as modelled
+  const door = (cfg) => {
+    const nodes = cfg.names.map(byName).filter(Boolean).map(p => p.node);
+    if (!nodes.length) return;
+    const pivot = new THREE.Group(); pivot.name = 'pivot_' + cfg.key; gltf.scene.add(pivot);
+    pivot.position.copy(P(cfg.px, cfg.py, 0)); pivot.updateMatrixWorld(true);
+    for (const n of nodes) { pivot.attach(n); n.traverse(m => { if (m.isMesh) m.userData.noCollide = true; }); }
+    const d = { ...cfg, nodes, pivot, s: cfg.start, want: cfg.start, boxes: [] };
+    // the boxes you can aim at: the leaf where it is, and where it would be (so an open doorway can be closed)
+    const pose = (s) => {
+      if (cfg.kind === 'hinge') { pivot.rotation.y = cfg.ang * s; pivot.position.copy(P(cfg.px, cfg.py, 0)); }
+      else pivot.position.copy(P(cfg.px, cfg.py + cfg.slide * s, 0));
+      pivot.updateMatrixWorld(true);
+    };
+    for (const s of [0, 1]) { pose(s); d.boxes.push(new THREE.Box3().setFromObject(pivot).expandByScalar(0.03)); }
+    d.pose = pose; pose(d.s);
+    d.planSeg = () => {                                                   // leaf centre line in plan, at the current pose
+      const e = d.s * d.s * (3 - 2 * d.s);
+      return cfg.seg.map(([x, y]) => {
+        if (cfg.kind === 'hinge') { const a = cfg.ang * e, c = Math.cos(a), sn = Math.sin(a), dx = x - cfg.px, dy = y - cfg.py; return [cfg.px + dx * c - dy * sn, cfg.py + dx * sn + dy * c]; }
+        return [x, y + cfg.slide * e];
+      });
+    };
+    d.visible = () => nodes.some(n => n.visible && shownNode(n));
+    USE.push({
+      aim: () => {
+        if (!d.visible()) return null;
+        cam.getWorldPosition(o); cam.getWorldDirection(dir); ray.set(o, dir);
+        let best = null;
+        bx.copy(new THREE.Box3().setFromObject(pivot)).expandByScalar(0.03);
+        for (const b of [bx, ...d.boxes]) { if (ray.intersectBox(b, hitP)) { const t = o.distanceTo(hitP); if (best === null || t < best) best = t; } }
+        if (best === null) return null;
+        const w = world && world.rayIntersect(ray);                       // not through a wall
+        if (w && w.distance < best - 0.08) return null;
+        return best;
+      },
+      use: () => { d.want = d.want ? 0 : 1; },
+      label: () => `${(d.want ? !cfg.openAt1 : cfg.openAt1) ? 'Open' : 'Close'} ${cfg.label}`,
+    });
+    doors.push(d);
+  };
+  // bathroom door: hinged at the bedroom partition, modelled open flat against the front wall; closes into the opening
+  door({ key: 'bath', label: 'bathroom door', names: ['door_bathroom_leaf', 'door_bathroom_handle'], kind: 'hinge',
+    px: 6.6575, py: 1.8525, ang: -Math.PI / 2, seg: [[6.64, 1.89], [5.84, 1.89]], start: 0, openAt1: false, T: 0.9 });
+  // toilet door: hinged at the bedroom partition, modelled open against it inside the toilet; closes along the toilet wall
+  door({ key: 'wc', label: 'toilet door', names: ['door_wc_leaf', 'door_wc_handle'], kind: 'hinge',
+    px: 6.6375, py: 2.8225, ang: Math.PI / 2, seg: [[6.62, 2.86], [6.62, 3.62]], start: 0, openAt1: false, T: 0.9 });
+  // shower screen: hinged at the wall end with its fittings, modelled closed; opens inward to lie along the back of the shower
+  door({ key: 'shower', label: 'shower screen', names: ['shower_screen_glass', 'shower_screen_fittings'], kind: 'hinge',
+    px: 4.075, py: 4.355, ang: Math.PI / 2, seg: [[4.075, 4.35], [4.075, 3.38]], start: 0, openAt1: true, T: 0.9 });
+  // main sliding door: modelled open (moving panel parked behind the fixed one); slides 1.62 m along its track to close
+  door({ key: 'entry', label: 'sliding door', names: ['door_d01_slide_frame', 'door_d01_slide_glass'], kind: 'slide',
+    px: 0, py: 0, slide: -1.62, seg: [[11.13, 4.10], [11.13, 5.76]], start: 0, openAt1: false, T: 1.3 });
+
+  doorTick = (dt) => {
+    for (const d of doors) {
+      if (d.s === d.want) continue;
+      d.s += Math.sign(d.want - d.s) * Math.min(Math.abs(d.want - d.s), dt / d.T);
+      const e = d.s * d.s * (3 - 2 * d.s);
+      if (d.kind === 'hinge') d.pivot.rotation.y = d.ang * e;
+      else d.pivot.position.copy(P(0, d.slide * e, 0));
+    }
+  };
+  // keep the walker out of the leaves (plan view: a leaf is a line, 25 mm either side of it)
+  doorPush = () => {
+    const px = player.end.x, py = -player.end.z, R = RAD + 0.025;
+    let mx = 0, my = 0;
+    for (const d of doors) {
+      if (!d.visible()) continue;
+      const [[ax, ay], [bxp, byp]] = d.planSeg();
+      const vx = bxp - ax, vy = byp - ay, L2 = vx * vx + vy * vy;
+      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / L2));
+      const cx = ax + vx * t, cy = ay + vy * t; let nx = px - cx, ny = py - cy; const dd = Math.hypot(nx, ny);
+      if (dd >= R) continue;
+      if (dd < 1e-6) { nx = -vy; ny = vx; } const k = (R - dd) / Math.max(dd, 1e-6) * (dd < 1e-6 ? 1 / Math.sqrt(L2) : 1);
+      mx += nx * k; my += ny * k;
+    }
+    if (mx || my) { player.translate(new THREE.Vector3(mx, 0, -my)); vel.x *= 0.5; vel.z *= 0.5; }
+  };
+  window.walkDoors = (key, want) => {
+    const d = doors.find(x => x.key === key);
+    if (d && want !== undefined) { d.want = want; if (want === 'now1' || want === 'now0') { d.want = d.s = want === 'now1' ? 1 : 0; d.pose(d.s); } }
+    return Object.fromEntries(doors.map(x => [x.key, { s: +x.s.toFixed(2), want: x.want, seg: x.planSeg().map(p => p.map(v => +v.toFixed(2))) }]));
+  };
+}
+
+// ------------------------------------------------------------------ swap pieces (15 Dec): an ottoman instead of the couch, an outdoor dining set instead of the loungers
+// Both start switched off; the menu shows them as either-or choices with the piece they replace.
+{
+  const P = (x, y, h) => new THREE.Vector3(x, h, -y);
+  const M = (c, r = 0.8, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const burlap = M(0xc9bca9, 1), terra = M(0xa9623f, 1), blackm = M(0x232325, 0.5, 0.45), button = M(0x8c8173, 0.9),
+    teak = M(0xa77d55, 0.75), oakL = M(0xc9a77c, 0.7), cream = M(0xece6da, 0.9), glassM = new THREE.MeshStandardMaterial({ color: 0xf4f7f8, roughness: 0.05, transparent: true, opacity: 0.3, depthWrite: false }),
+    glow = new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffd9a0, emissiveIntensity: 1.6 }), sage = M(0x8d977c, 1);
+  let G = null;
+  const add = (m) => { m.castShadow = m.receiveShadow = true; G.add(m); return m; };
+  const box = (x0, x1, y0, y1, h0, h1, mat) => { const g = new THREE.BoxGeometry(x1 - x0, h1 - h0, y1 - y0); g.translate((x0 + x1) / 2, (h0 + h1) / 2, -(y0 + y1) / 2); return add(new THREE.Mesh(g, mat)); };
+  const rbox = (x0, x1, y0, y1, h0, h1, mat, r = 0.04) => {           // upholstered block with rounded edges
+    const w = x1 - x0, d = y1 - y0, sh = new THREE.Shape(), W = w / 2 - r, D = d / 2 - r;
+    sh.moveTo(-W, -D - r); sh.lineTo(W, -D - r); sh.quadraticCurveTo(W + r, -D - r, W + r, -D); sh.lineTo(W + r, D); sh.quadraticCurveTo(W + r, D + r, W, D + r);
+    sh.lineTo(-W, D + r); sh.quadraticCurveTo(-W - r, D + r, -W - r, D); sh.lineTo(-W - r, -D); sh.quadraticCurveTo(-W - r, -D - r, -W, -D - r);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.001, h1 - h0 - 1.2 * r), bevelEnabled: true, bevelThickness: r * 0.6, bevelSize: r * 0.5, bevelSegments: 4, curveSegments: 6 });
+    g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, h0 + r * 0.6, -(y0 + y1) / 2); return add(new THREE.Mesh(g, mat));
+  };
+  const cyl = (x, y, h0, h1, r0, r1, mat, seg = 20) => { const m = add(new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, h1 - h0, seg), mat)); m.position.copy(P(x, y, (h0 + h1) / 2)); return m; };
+  const FL = 0.6;
+
+  // ---- ottoman at the foot of the bed: a Burlap upholstered bench (the original spec), 1,400 x 500, seat 450 high, buttoned top
+  const ott = new THREE.Group(); ott.name = 'ottoman'; gltf.scene.add(ott); G = ott;
+  {
+    const X0 = 9.12, X1 = 9.62, Y0 = 3.38, Y1 = 4.78, TOP = FL + 0.45;
+    for (const [x, y] of [[X0 + 0.05, Y0 + 0.05], [X1 - 0.05, Y0 + 0.05], [X0 + 0.05, Y1 - 0.05], [X1 - 0.05, Y1 - 0.05]]) cyl(x, y, FL, FL + 0.09, 0.016, 0.022, oakL, 12);
+    rbox(X0, X1, Y0, Y1, FL + 0.09, TOP, burlap, 0.05);
+    for (let i = 0; i < 5; i++) for (const x of [X0 + 0.17, X1 - 0.17]) {
+      const b = add(new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 6), button)); b.scale.y = 0.5; b.position.copy(P(x, Y0 + 0.2 + i * 0.25, TOP + 0.005)); }
+    rbox(X0 - 0.02, X1 + 0.02, Y1 - 0.42, Y1 - 0.12, TOP, TOP + 0.03, terra, 0.012);          // folded throw
+    box(X0 + 0.02, X1 + 0.03, Y1 - 0.42, Y1 - 0.12, TOP - 0.16, TOP, terra);                  // its fold hanging over the side
+    box(X0 + 0.1, X1 - 0.12, Y0 + 0.18, Y0 + 0.58, TOP, TOP + 0.02, oakL);                    // small oak tray with a book
+    box(X0 + 0.14, X1 - 0.18, Y0 + 0.24, Y0 + 0.5, TOP + 0.02, TOP + 0.05, sage);
+  }
+  parts.push({ node: ott, baseVis: true, stage: 6, furn: true, fk: 'ottoman', roof: false, inwall: false });
+
+  // ---- outdoor dining set on the deck, where the loungers stand: teak table 1,400 x 800 at 740, four chairs,
+  // 0.9 m kept clear between the cabin wall and the table so the way from the sliding door to the steps stays open
+  const dd = new THREE.Group(); dd.name = 'outdoor_dining'; gltf.scene.add(dd); G = dd;
+  {
+    const TX = 12.80, TY = 3.05, TW = 1.4, TD = 0.8, TH = FL + 0.74;
+    for (let i = 0; i < 6; i++) { const y0 = TY - TD / 2 + i * (TD / 6); box(TX - TW / 2, TX + TW / 2, y0 + 0.004, y0 + TD / 6 - 0.004, TH - 0.03, TH, teak); }
+    box(TX - TW / 2 + 0.03, TX + TW / 2 - 0.03, TY - TD / 2 + 0.03, TY + TD / 2 - 0.03, TH - 0.08, TH - 0.03, blackm);   // apron
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) box(TX + sx * (TW / 2 - 0.06) - 0.025, TX + sx * (TW / 2 - 0.06) + 0.025, TY + sy * (TD / 2 - 0.06) - 0.025, TY + sy * (TD / 2 - 0.06) + 0.025, FL, TH - 0.03, blackm);
+    // chairs: black frame, teak slat seat and back, arms; face: +1 looks toward +y, -1 toward -y
+    const chair = (cx, cy, face) => {
+      const f = face, SH = FL + 0.45, w = 0.5, d = 0.5, by = cy - f * d / 2;           // by: the back's line
+      for (const sx of [-1, 1]) {
+        box(cx + sx * w / 2 - 0.02, cx + sx * w / 2, Math.min(cy - f * d / 2, cy + f * d / 2), Math.max(cy - f * d / 2, cy + f * d / 2), SH - 0.03, SH, blackm);     // side rails
+        box(cx + sx * w / 2 - 0.02, cx + sx * w / 2, Math.min(cy - f * d / 2, cy + f * d / 2), Math.max(cy - f * d / 2, cy + f * d / 2), FL + 0.64, FL + 0.66, blackm); // arms
+        for (const e of [-1, 1]) { const y = cy + e * (d / 2 - 0.02); box(cx + sx * w / 2 - 0.02, cx + sx * w / 2, y - 0.01, y + 0.01, FL, e === -f ? FL + 0.86 : FL + 0.66, blackm); }
+      }
+      for (let i = 0; i < 5; i++) { const x0 = cx - w / 2 + 0.03 + i * ((w - 0.06) / 5); box(x0 + 0.004, x0 + (w - 0.06) / 5 - 0.004, Math.min(cy - f * (d / 2 - 0.03), cy + f * (d / 2 - 0.03)), Math.max(cy - f * (d / 2 - 0.03), cy + f * (d / 2 - 0.03)), SH - 0.02, SH, teak); }
+      for (let i = 0; i < 3; i++) { const h0 = FL + 0.6 + i * 0.085; box(cx - w / 2 + 0.02, cx + w / 2 - 0.02, by + (f > 0 ? 0.01 : -0.03), by + (f > 0 ? 0.03 : -0.01), h0, h0 + 0.065, teak); }
+      rbox(cx - w / 2 + 0.04, cx + w / 2 - 0.04, Math.min(cy - f * (d / 2 - 0.05), cy + f * (d / 2 - 0.08)), Math.max(cy - f * (d / 2 - 0.05), cy + f * (d / 2 - 0.08)), SH, SH + 0.05, cream, 0.02);   // seat pad
+    };
+    for (const x of [TX - 0.36, TX + 0.36]) { chair(x, TY - TD / 2 - 0.22, 1); chair(x, TY + TD / 2 + 0.22, -1); }
+    // a lantern and a bowl on the table
+    box(TX - 0.08, TX + 0.08, TY - 0.08, TY + 0.08, TH, TH + 0.015, blackm);
+    box(TX - 0.07, TX + 0.07, TY - 0.07, TY + 0.07, TH + 0.015, TH + 0.25, glassM);
+    box(TX - 0.08, TX + 0.08, TY - 0.08, TY + 0.08, TH + 0.25, TH + 0.27, blackm);
+    cyl(TX, TY, TH + 0.015, TH + 0.09, 0.03, 0.03, glow, 14);
+    { const g = new THREE.SphereGeometry(0.13, 20, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2); const bm = cream.clone(); bm.side = THREE.DoubleSide; const m = add(new THREE.Mesh(g, bm)); m.position.copy(P(TX + 0.42, TY + 0.05, TH + 0.13)); }
+  }
+  parts.push({ node: dd, baseVis: true, stage: 6, furn: true, fk: 'ddining', roof: false, inwall: false });
 }
 
 // ------------------------------------------------------------------ dining nook (option A1, 15 Dec) and people for scale
 // Kitchen room, south-east corner. Sizes follow normal banquette practice:
 //   seat 450 high (370 bench + 80 cushion), bench 550 deep with 130 back cushions (about 420 to sit on),
 //   table 600 round at 745 high on a pedestal, its edge about 100 over the seat front,
-//   one loose chair on the open side with 900 left behind it to the kitchen bench, 1.0 m kept clear in front of the doorway.
+//   open on the kitchen side (the loose chair was taken out 15 Dec), 1.0 m kept clear in front of the doorway.
 // "People (scale)" in Show seats a 1.75 m figure at the nook and one on the couch.
 let nookTick = () => {};
 {
@@ -2187,20 +2415,10 @@ let nookTick = () => {};
   soft((XW + X1) / 2, Y0 + D / 2, SB, X1 - XW - 0.01, D - 0.01, 0.08, oat);
   soft(X1 - D / 2, (Y0 + D + YE) / 2, SB, D - 0.01, YE - Y0 - D - 0.01, 0.08, oat);
   for (const [cx, mat] of [[XW + 0.25, terra], [XW + 0.71, sand], [XW + 1.17, oat]]) { const m = soft(cx, Y0 + 0.075, SEAT, 0.44, 0.13, 0.4, mat, 0, 0.05); m.rotation.x = 0.1; }
-  { const m = soft(X1 - 0.075, Y0 + D + 0.26, SEAT, 0.44, 0.13, 0.4, sage, Math.PI / 2, 0.05); m.rotation.z = 0.1; }
+  soft(X1 - 0.07, (Y0 + 0.16 + YE - 0.02) / 2, SEAT, YE - 0.02 - Y0 - 0.16, 0.12, 0.38, sage, Math.PI / 2, 0.05);   // fits the corner to the return's end
   // table: 600 round on a pedestal
   const TX = 5.80, TY = 5.25, TH = FL + 0.745;
   cyl(TX, TY, FL, FL + 0.02, 0.22, 0.22, blackm, 32); cyl(TX, TY, FL + 0.02, TH - 0.035, 0.035, 0.035, blackm); cyl(TX, TY, TH - 0.035, TH, 0.30, 0.30, oak, 48);
-  // one oak chair on the open side, facing the bench
-  {
-    const grp = new THREE.Group(); grp.position.copy(P(5.20, TY, FL)); grp.rotation.y = -Math.PI / 2 + Math.PI; nook.add(grp); const g0 = G; G = grp;
-    // local frame: +x across the chair, the sitter faces local -y (cabin), backrest at local +y
-    for (const [dx, dz] of [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]]) leg(dx, dz, 0, dx * 1.06, dz * 1.06, 0.42, 0.016, oak);
-    soft(0, 0, 0.42, 0.45, 0.44, 0.05, oat);
-    box(-0.21, 0.21, 0.2, 0.225, 0.62, 0.84, oak);
-    for (const dx of [-0.2, 0.2]) leg(dx, 0.21, 0.42, dx, 0.22, 0.84, 0.014, oak);
-    G = g0;
-  }
   // on the table: a bottle and two glasses
   { const lg = new THREE.LatheGeometry([[0, 0], [0.036, 0], [0.037, 0.005], [0.037, 0.2], [0.03, 0.225], [0.015, 0.25], [0.013, 0.3], [0.014, 0.305], [0, 0.305]].map(([r, h]) => new THREE.Vector2(r, h)), 20);
     const b = add(new THREE.Mesh(lg, bottleG)); b.position.copy(P(TX + 0.05, TY - 0.1, TH));
@@ -2269,11 +2487,12 @@ function collide() {
     if (hit.depth >= 1e-10) player.translate(hit.normal.multiplyScalar(hit.depth));
   }
   if (player.start.y - RAD < GROUND) { player.translate(new THREE.Vector3(0, GROUND - (player.start.y - RAD), 0)); onFloor = true; }
+  doorPush();
 }
 function step(dt) {
   if (!document.body.classList.contains('walking')) { for (const k in keys) keys[k] = false; jumpQueued = false; }
   const crouching = !!keys.KeyC || touchCrouch;
-  const sp = crouching ? CROUCH_SPEED : (keys.ShiftLeft || keys.ShiftRight || touchRun) ? RUN : WALK;
+  const sp = WSPD * (crouching ? CROUCH_SPEED : (keys.ShiftLeft || keys.ShiftRight || touchRun) ? RUN : WALK);
   if (jumpQueued) { jumpQueued = false; if (onFloor && !crouching) { vel.y = JUMP_V; onFloor = false; } }
   cam.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
   side.crossVectors(fwd, cam.up);
@@ -2360,5 +2579,7 @@ renderer.setAnimationLoop(() => {
   funTick(dt);
   robeTick(dt);
   nookTick(dt);
+  doorTick(dt);
+  useTick(dt);
   composer.render();
 });

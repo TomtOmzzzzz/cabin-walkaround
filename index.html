@@ -30,6 +30,14 @@
              cursor: default; }
   #sensrow input { width: 150px; accent-color: #d67828; }
   #sensv { min-width: 36px; text-align: left; color: #555; }
+  #spdrow { margin-top: 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; cursor: default; }
+  #spdrow input { width: 150px; accent-color: #d67828; }
+  #spdv { min-width: 36px; text-align: left; color: #555; }
+  #sensrow span:first-child, #spdrow span:first-child { min-width: 96px; }
+  #ctlbox summary { cursor: pointer; user-select: none; list-style: none; }
+  #ctlbox summary::-webkit-details-marker { display: none; }
+  #ctlbox summary::after { content: '  ▸ show'; text-transform: none; letter-spacing: 0; color: #d67828; font-weight: 500; }
+  #ctlbox[open] summary::after { content: '  ▾ hide'; }
   body.started .go .first, body:not(.started) .go .again { display: none; }
   /* touch mode (phones, tablets) */
   .touchhelp, #stick, #tbtns { display: none; }
@@ -109,6 +117,9 @@
   #furnpick summary { cursor: pointer; font-size: 13px; color: #d67828; user-select: none; }
   #furnpick summary #furncount { color: #8a8a8a; font-size: 12px; margin-left: 4px; }
   #furnpick .chips { margin-top: 8px; }
+  #furnchips .room { margin-top: 6px; font-weight: 600; color: #4a4a4a; }
+  #furnchips .pair { display: inline-flex; align-items: center; gap: 6px; padding: 3px; border: 1px dashed #d8cbb8; border-radius: 20px; }
+  #furnchips .or { font-size: 12px; color: #8a8a8a; }
   /* wardrobe doors (15 Dec) */
   #usetip { position: fixed; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); display: none; z-index: 6; pointer-events: none;
             background: rgba(30, 32, 36, 0.62); color: #fff; padding: 5px 12px; border-radius: 8px; font-size: 13px; white-space: pre; }
@@ -155,20 +166,22 @@
     <label class="chip"><input type="radio" name="light" value="night">Night</label>
   </div>
   <div id="sensrow"><span id="senslab">Mouse speed</span> <input id="sens" type="range" min="0.25" max="3" step="0.05" value="1"> <span id="sensv">1×</span></div>
+  <div id="spdrow"><span id="spdlab">Walking speed</span> <input id="spd" type="range" min="0.5" max="2.5" step="0.05" value="1"> <span id="spdv">1×</span></div>
   <div id="coderow"><input id="code" type="text" placeholder="Enter a code" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20"><button id="codego">OK</button><span id="codemsg"></span></div>
-  <div class="sec">Controls</div>
+  <details id="ctlbox"><summary class="sec">Controls</summary>
   <table>
     <tr><td>W A S D</td><td>walk (or the arrow keys)</td></tr>
     <tr><td>Mouse</td><td>look around</td></tr>
     <tr><td>Shift</td><td>walk faster</td></tr>
     <tr><td>C</td><td>crouch (hold)</td></tr>
     <tr><td>Space</td><td>jump</td></tr>
-    <tr><td>E</td><td>open or close the wardrobe (look at it from close by)</td></tr>
+    <tr><td>E</td><td>open or close a door, the shower screen or the wardrobe (look at it from close by)</td></tr>
     <tr><td>R</td><td>back to the start</td></tr>
     <tr><td>1 – 6</td><td>change the build stage</td></tr>
     <tr><td>Esc</td><td>this menu (click the view or the button to carry on)</td></tr>
   </table>
   <div class="touchhelp">Left thumb: walk (drag anywhere on the left)<br>Right thumb: drag to look<br>Buttons: jump, crouch, run, pause</div>
+  </details>
   <div id="load"></div>
 </div><div id="resume">Click the view to walk on</div></div>
 <div id="updating">Updating…</div>
